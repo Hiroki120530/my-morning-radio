@@ -16,7 +16,7 @@ class CalendarSiteTests(unittest.TestCase):
         r=subprocess.run(["node","--check",str(CALENDAR)],text=True,capture_output=True,timeout=20)
         self.assertEqual(r.returncode,0,r.stderr)
         page=PAGE.read_text(encoding="utf-8")
-        scripts=re.findall(r"<script>([\\s\\S]*?)</script>",page)
+        scripts=re.findall(r"<script>([\s\S]*?)</script>",page)
         self.assertEqual(len(scripts),1)
         r=subprocess.run(["node","--check","-"],input=scripts[0],text=True,capture_output=True,timeout=20)
         self.assertEqual(r.returncode,0,r.stderr)
