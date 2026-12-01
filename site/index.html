@@ -19,6 +19,7 @@ button:disabled{opacity:.4;cursor:not-allowed}.primary{background:#ed9f6d;border
 .chapter.active{border-color:#ec9f6a;background:#2f3042}.line{border-top:1px solid #344055;padding-top:16px;margin-top:16px}
 .song{padding:18px 0;border-bottom:1px solid #344055}.song.active{background:#2f3042;border-radius:12px;padding:18px}.song a{display:inline-block;margin-top:12px;color:#f9bf90}
 small, .note{font-size:12px}.note{color:#bbc4d4;line-height:1.7}.hidden{display:none}
+#oauthClientId{width:100%;background:#0f1520;color:#f4f5f8;border:1px solid #566379;border-radius:12px;padding:12px;margin-top:6px;font-size:14px}
 textarea{width:100%;background:#0f1520;color:#f4f5f8;border:1px solid #566379;border-radius:12px;padding:10px}
 a{color:#f2b27a}select{background:#26334a;color:white;border:1px solid #475972;padding:8px;border-radius:10px}
 </style>
@@ -33,10 +34,30 @@ a{color:#f2b27a}select{background:#26334a;color:white;border:1px solid #475972;p
 <div id="musicNotice" class="hidden line"><button class="primary" id="resume">番組の続きを再生 ▶</button></div>
 </section>
 <section class="box"><h2>今日のラインナップ</h2><div id="chapters"></div></section>
+<section class="box" id="calendarBox">
+<h2>Googleカレンダーの予定</h2>
+<p class="note">予定はこの端末だけで読み込みます。公開ラジオの原稿やMP3、GitHubには予定の内容を保存しません。Googleアカウントへの接続は読み取り専用です。</p>
+<label class="note" for="oauthClientId">Google OAuthクライアントID</label>
+<input id="oauthClientId" type="text" spellcheck="false" autocomplete="off" inputmode="text" placeholder="123456789-xxxx.apps.googleusercontent.com" aria-label="Google OAuthウェブアプリのクライアントID">
+<div class="row" style="flex-wrap:wrap;justify-content:flex-start;margin-top:12px">
+<button class="primary" id="calendarConnect">Googleカレンダーを接続</button>
+<button id="calendarRefresh" disabled>今日の予定を更新</button>
+<button id="calendarRead" disabled>予定を読み上げる</button>
+<button id="calendarDisconnect" disabled>接続を解除</button>
+</div>
+<p id="calendarStatus" class="note" aria-live="polite">未接続です。初回はOAuthクライアントIDを設定してください。</p>
+<div id="calendarItems" class="note"></div>
+<details class="note"><summary>初回の接続設定方法</summary>
+<p>Google Cloud ConsoleでCalendar APIを有効にし、OAuth同意画面を設定します。OAuthクライアントを「ウェブアプリケーション」で作成し、承認済みJavaScript生成元に <code>https://hiroki120530.github.io</code> を追加してください。テストモードの場合はご自身のGoogleアカウントをテストユーザーとして登録します。</p>
+<p>発行されたクライアントIDだけを入力してください。クライアントシークレットは絶対に入力しないでください。クライアントIDはこのブラウザに保存されますが、アクセストークンと予定の内容は保存しません。ページ再読み込み後は再度接続ボタンを押してください。</p>
+</details>
+</section>
 <section class="box"><h2>今日のおすすめ曲をここで試聴</h2><div id="songs"><p class="muted">準備中</p></div></section>
 <section class="box"><h2>放送原稿</h2><p id="transcript" style="white-space:pre-wrap"></p></section>
 <p class="note">曲の下に実際に再生できる約30秒の公式試聴プレーヤーを設置しました。番組から曲への自動切り替えも試みますが、iPhoneでは切り替えが制限される場合があります。止まった場合は、その曲のプレーヤーを押すとこのページ内で聴けます。</p>
 </main>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="./calendar.js"></script>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
@@ -45,20 +66,97 @@ player.controls=true;player.preload='none';player.playsInline=true;
 player.style.width='100%';player.style.marginTop='12px';
 let episode=null,queue=[],cursor=0,autoContinue=true,playingStarted=false;
 let volumeReady=false;
+let calendarSpeaking=false;
+function privateCalendar(x){return x&&x.type==='private_calendar'}
+function refreshTranscript(){
+ if(!episode)return;
+ $('transcript').textContent=episode.sections.map(s=>
+  s.title+'\n'+(s.title==='今日の予定とタスク'&&window.RadioCalendar?.isReady()?
+  window.RadioCalendar.getNarration():s.text)).join('\n\n');
+}
+function syncCalendarQueue(){
+ if(!episode||!Array.isArray(queue))return;
+ queue=queue.map(q=>{
+  if((q.type==='narration'||q.type==='private_calendar')&&
+     episode.sections[q.section_index]?.title==='今日の予定とタスク'){
+    return window.RadioCalendar?.isReady()?
+      {type:'private_calendar',section_index:q.section_index}:
+      {type:'narration',section_index:q.section_index,
+       url:'segments/section-'+String(q.section_index).padStart(2,'0')+'.mp3'};
+  }
+  return q;
+ });
+ refreshTranscript();
+}
+function calendarDisplay(state){
+ $('calendarConnect').disabled=false;
+ $('calendarRefresh').disabled=!state.connected;
+ $('calendarRead').disabled=!state.ready;
+ $('calendarDisconnect').disabled=!state.connected;
+ $('calendarItems').replaceChildren();
+ if(state.ready){
+  $('calendarStatus').textContent='接続済み。今日の予定はこの端末でのみ表示・読み上げします。';
+  if(!state.events.length) $('calendarItems').textContent='今日の予定はありません。';
+  for(const event of state.events){
+    const p=document.createElement('p');
+    const time=event.start?.date?'終日':window.RadioCalendar.formatTime(event.start?.dateTime);
+    p.textContent=time+'　'+event.summary;
+    $('calendarItems').append(p);
+  }
+ }else{
+  $('calendarStatus').textContent=state.connected?
+   'Googleへの接続は有効ですが、今日の予定を取得できていません。':
+   '未接続です。予定の内容は公開されません。';
+ }
+ syncCalendarQueue();
+}
+function calendarFail(error){
+ $('calendarStatus').textContent=String(error?.message||'Googleカレンダーの接続に失敗しました。');
+}
+function pauseCalendarSpeech(){
+ if(calendarSpeaking){window.RadioCalendar?.stopSpeech();calendarSpeaking=false}
+}
+window.RadioCalendar.init(calendarDisplay);
+$('oauthClientId').value=window.RadioCalendar.clientId();
+$('calendarConnect').onclick=async()=>{
+ $('calendarConnect').disabled=true;
+ try{
+  window.RadioCalendar.setClientId($('oauthClientId').value);
+  await window.RadioCalendar.connect();
+ }catch(e){calendarFail(e)}finally{$('calendarConnect').disabled=false}
+};
+$('calendarRefresh').onclick=async()=>{
+ try{await window.RadioCalendar.refresh()}catch(e){calendarFail(e)}
+};
+$('calendarRead').onclick=()=>{
+ player.pause();
+ pauseCalendarSpeech();
+ calendarSpeaking=window.RadioCalendar.speak(()=>{
+  calendarSpeaking=false;
+  $('calendarStatus').textContent='今日の予定を読み上げました。';
+ },e=>{calendarSpeaking=false;calendarFail(e)});
+};
+$('calendarDisconnect').onclick=()=>{
+ pauseCalendarSpeech();window.RadioCalendar.disconnect();
+ $('calendarStatus').textContent='接続を解除しました。';
+};
+
 const isPreview=x=>x&&x.type==='official_preview';
 const current=()=>queue[cursor];
 const status=s=>{$('status').textContent=s};
 function songLabel(index){const s=episode.songs?.[index];return s?s.artist+' — '+s.title:'おすすめ音楽'}
 function setButtons(){
- $('play').textContent=player.paused?'▶':'Ⅱ';
+ $('play').textContent=calendarSpeaking||!player.paused?'Ⅱ':'▶';
  $('play').disabled=!queue.length;
 }
 function updateNowPlaying(){
  const item=current();if(!item)return;
- const label=isPreview(item)?'楽曲を試聴中：'+songLabel(item.song_index):
+ const label=privateCalendar(item)?'今日の予定を読み上げ中':
+   isPreview(item)?'楽曲を試聴中：'+songLabel(item.song_index):
        'ON AIR：'+(episode.sections[item.section_index]?.title||'ラジオ');
  $('chapterTitle').textContent=label;
- status(isPreview(item)?'Apple公式の試聴音源が流れています。聴き終えると番組に戻ります。':'ナレーションを再生中');
+ status(privateCalendar(item)?'Googleカレンダーからこの端末だけで予定を読み上げています。':
+ isPreview(item)?'Apple公式の試聴音源が流れています。聴き終えると番組に戻ります。':'ナレーションを再生中');
  document.querySelectorAll('.song').forEach((el,i)=>{
   el.classList.toggle('active',isPreview(item)&&item.song_index===i);
  });
@@ -70,6 +168,9 @@ function loadTrack(index){
  if(index<0||index>=queue.length)return false;
  cursor=index;
  const item=queue[index];
+ if(privateCalendar(item)){
+  updateNowPlaying();setButtons();return true;
+ }
  if(isPreview(item)){
   const s=episode.songs?.[item.song_index];
   if(!s||!/^https:\/\//.test(s.preview_url||''))return false;
@@ -85,7 +186,20 @@ function loadTrack(index){
  updateNowPlaying();setButtons();return true;
 }
 async function startTrack(index){
+ pauseCalendarSpeech();
  if(!loadTrack(index))return false;
+ if(privateCalendar(current())){
+  player.pause();
+  calendarSpeaking=window.RadioCalendar.speak(()=>{
+    calendarSpeaking=false;
+    void advance();
+  },e=>{
+    calendarSpeaking=false;
+    status('予定の読み上げが制限されました。予定欄の「予定を読み上げる」から直接再生するか「次へ」で進んでください。');
+  });
+  setButtons();
+  return calendarSpeaking;
+ }
  try{
   await player.play();playingStarted=true;setButtons();return true;
  }catch(e){
@@ -112,12 +226,12 @@ player.addEventListener('error',()=>{
 function render(){
  $('date').textContent=episode.date+' の放送　｜　更新：'+new Date(episode.generated_at).toLocaleString('ja-JP');
  $('badge').textContent='曲も聴ける番組';
- $('transcript').textContent=episode.sections.map(s=>s.title+'\n'+s.text).join('\n\n');
+ refreshTranscript();
  $('chapters').replaceChildren();
  episode.sections.forEach((s,i)=>{
   const b=document.createElement('button');b.className='chapter';
   b.textContent=String(i+1).padStart(2,'0')+'　'+s.title;
-  b.onclick=()=>{const idx=queue.findIndex(q=>q.type==='narration'&&q.section_index===i);if(idx>=0)startTrack(idx)};
+  b.onclick=()=>{const idx=queue.findIndex(q=>(q.type==='narration'||privateCalendar(q))&&q.section_index===i);if(idx>=0)startTrack(idx)};
   $('chapters').append(b);
  });
  $('songs').replaceChildren();
@@ -182,11 +296,16 @@ function render(){
 }
 $('play').onclick=async()=>{
  if(!episode||!queue.length)return;
+ if(privateCalendar(current())){
+  if(calendarSpeaking){pauseCalendarSpeech();setButtons();}
+  else await startTrack(cursor);
+  return;
+ }
  if(!player.src){await startTrack(cursor);return}
  if(player.paused){try{await player.play()}catch(e){status('再生できませんでした。Safariで再読み込みしてお試しください。')}}
  else player.pause();
 };
-$('prev').onclick=()=>{if(!episode)return;player.currentTime=Math.max(0,player.currentTime-15)};
+$('prev').onclick=()=>{if(!episode)return;if(privateCalendar(current())){void startTrack(cursor);return}player.currentTime=Math.max(0,player.currentTime-15)};
 $('next').onclick=async()=>{if(!episode)return;if(cursor+1<queue.length)await startTrack(cursor+1);else status('番組の最後です')};
 $('speed').onchange=()=>{if(!isPreview(current()))player.playbackRate=Number($('speed').value)};
 $('resume').onclick=()=>advance();
@@ -203,6 +322,7 @@ fetch('./episode.json?v='+Date.now(),{cache:'no-store'})
   if(!queue.length&&data.audio_url==='broadcast.mp3'){
    queue=[{type:'narration',section_index:0,url:'broadcast.mp3'}];
   }
+  syncCalendarQueue();
   render();
   if(!queue.length){status('音声ファイルがまだ生成されていません');return}
   $('play').disabled=false;status('▶ を1回押すとトークと試聴が順番に流れます');
