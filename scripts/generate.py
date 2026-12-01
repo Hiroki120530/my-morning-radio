@@ -368,7 +368,9 @@ def make_episode(now, weathers, news, songs, warnings):
                  "不確かな内容を読み上げることは控えます。")
     sections.append({"title": "今日のニュース", "text": intro})
     sections.append({"title":"今日の予定とタスク", "text":
-      "現在、Googleカレンダーやタスクアプリの自動連携は設定されていません。今日の予定や締切は確認できていないため、予定がないとは断定できません。カレンダーとタスク一覧を確認してください。"})
+      "続いて今日の予定です。個人の予定はプライバシーを守るため、この公開音声には含めていません。"
+      "ラジオの画面でGoogleカレンダーを接続すると、端末の中だけで今日の予定を読み上げます。"
+      "未接続の場合は予定を確認できていないため、ご自身のカレンダーも確認してください。"})
     if songs:
         for i,s in enumerate(songs,1):
             sections.append({"title":f"おすすめ音楽 {i}曲目", "text":
