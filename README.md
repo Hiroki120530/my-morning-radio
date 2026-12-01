@@ -67,3 +67,22 @@ Apple公式条件: https://performance-partners.apple.com/search-api
 - 未登録判定は **2026年11月22日共有のスナップショット時点**です。以後にApple Music側で新たにお気に入りへ加えた曲は自動同期されません。その場合は再度非公開の元データで候補アーティストを照合し、公開する推薦プールだけを更新します。
 - Appleの無料試聴が地域や配信状況により取得できない日は、確認できた曲だけを紹介し、リンクだけの推薦や架空の曲は出しません。Appleの商用音源は保存せずストリーミングのみです。
 - この推薦は録音履歴や個人アカウントへ直接アクセスするものではなく、既存のお気に入りアーティストから抽出した音楽性に近い候補プールを使います。完全自動のリアルタイム嗜好学習はまだ未実装です。
+
+## Googleカレンダーの予定をプライベートに読み上げる
+
+GitHub Pagesは公開ページなので、利用者のGoogleカレンダー予定をGitHub Actionsで取得して音声MP3や公開 `episode.json` に混ぜることは**しません**。代わりに `site/calendar.js` でブラウザから直接 Google Calendar API にアクセスし、予定はログインした端末上のみで表示・読み上げします。
+
+初回セットアップ:
+
+1. [Google Cloud Console](https://console.cloud.google.com/) でプロジェクトを用意し、Google Calendar API を有効化します。
+2. Google Auth Platform の OAuth 同意画面を設定します。テスト中は使うGoogleアカウントをテストユーザーへ登録します。
+3. OAuth 2.0 クライアントを **ウェブアプリケーション** として作成し、承認済みの JavaScript 生成元に `https://hiroki120530.github.io` を追加します。サイトのパス `/my-morning-radio/` は生成元に含めません。
+4. MY MORNING RADIO を開き、「Googleカレンダーの予定」欄へ **クライアントIDだけ** を入力して、「Googleカレンダーを接続」を押します。Googleが表示する読み取り専用のアクセス許可を承認します。**クライアントシークレットを入力しないでください**。
+
+接続後は、今日の予定をメインカレンダーから時間順に取得します。予定の件名と時間、終日予定を画面に表示し、ラジオの「今日の予定とタスク」の箇所で端末の日本語音声読み上げを使用します。iPhoneの読み上げ制限で自動的に始まらない場合は、「予定を読み上げる」を押してください。
+
+**重要な制限:** クライアントIDのみ端末のブラウザに保存します。Googleのアクセストークンはメモリ上のみで保持し、ページ再読み込み後は再接続が必要です。Googleのトークンをサーバー、GitHubリポジトリ、公開MP3へ保存しません。録音済みの `broadcast.mp3` には個人の予定は含まれず、Web上でラジオを順番に再生する時だけ端末内で差し替えます。対象はGoogleカレンダーの **メインカレンダーのみ** で、Google Tasksはまだ未実装です。
+
+参考:
+- [Google Identity Services のトークン方式](https://developers.google.com/identity/oauth2/web/guides/use-token-model)
+- [Calendar API events.list](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)
